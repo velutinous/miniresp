@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>miniresp demo — a Redis-protocol server in your browser</title>
+<meta name="description" content="Type Redis commands into a live playground and watch them serialize to the RESP wire format and back — powered by the same from-scratch RESP codec and command engine the Node server runs.">
+<meta property="og:title" content="miniresp: the Redis protocol, decoded">
+<meta property="og:description" content="A live Redis playground that shows every command as its RESP wire bytes, running the from-scratch engine in your browser.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://velutinous.github.io/miniresp/social.png">
+<meta property="og:url" content="https://velutinous.github.io/miniresp/demo/">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root { --bg:#0e0e14; --fg:#f4f4f6; --muted:#9a9aa8; --card:#15151d; --card2:#101017; --line:#2a2a3a; --purple:#7F5AF0; --green:#2CB67D; --red:#E5484D; --amber:#E0A458; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    background-image:radial-gradient(60rem 40rem at 8% -10%, rgba(127,90,240,.18), transparent 60%), radial-gradient(60rem 40rem at 112% 8%, rgba(44,182,125,.14), transparent 55%); }
+  .wrap { max-width:1000px; margin:0 auto; padding:52px 22px 80px; }
+  h1 { font-size:clamp(29px,5vw,45px); font-weight:800; letter-spacing:-1.3px; margin:0 0 14px; }
+  h1 .g { background:linear-gradient(100deg,var(--purple),var(--green)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .lede { color:var(--muted); font-size:18px; max-width:72ch; margin:0 0 28px; }
+  .lede a { color:var(--purple); }
+  .term { background:#0b0b11; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .termhead { display:flex; align-items:center; gap:8px; padding:11px 14px; border-bottom:1px solid var(--line); background:#14141c; }
+  .dot { width:11px; height:11px; border-radius:50%; } .dot.r{background:#ff5f57}.dot.y{background:#febc2e}.dot.g{background:#28c840}
+  .termtitle { color:var(--muted); font:12px ui-monospace,Menlo,monospace; margin-left:6px; }
+  #log { padding:14px 16px; min-height:260px; max-height:360px; overflow:auto; font:13.5px/1.6 ui-monospace,Menlo,monospace; }
+  #log .cmd { color:#e8e8ef; } #log .cmd .p { color:var(--purple); }
+  #log .ok { color:var(--green); } #log .int { color:var(--amber); } #log .err { color:var(--red); }
+  #log .str { color:#b7c4ff; } #log .nil { color:var(--muted); } #log .arr { color:#c9c9d6; }
+  .inrow { display:flex; align-items:center; border-top:1px solid var(--line); background:#0b0b11; }
+  .inrow .p { color:var(--purple); font:14px ui-monospace,monospace; padding:0 6px 0 14px; }
+  #in { flex:1; background:transparent; border:none; outline:none; color:var(--fg); font:14px ui-monospace,Menlo,monospace; padding:13px 14px 13px 0; }
+  .wire { margin-top:18px; display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:720px){ .wire { grid-template-columns:1fr; } }
+  .wire h3 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 8px; }
+  pre { margin:0; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:13px; overflow:auto; font:12.5px/1.6 ui-monospace,Menlo,monospace; color:#b9b9c8; white-space:pre-wrap; word-break:break-all; min-height:70px; }
+  .crlf { color:var(--purple); opacity:.75; }
+  .hint { color:var(--muted); font-size:13px; margin:12px 2px 0; }
+  .hint code { background:#0b0b11; border:1px solid var(--line); border-radius:5px; padding:1px 6px; color:#c9c9d6; }
+  footer { color:var(--muted); font-size:14px; margin-top:34px; text-align:center; }
+  footer a { color:var(--purple); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>The Redis protocol, <span class="g">in your browser</span></h1>
+  <p class="lede">Type Redis commands below. Each one is serialized to the <strong>RESP</strong> wire format, run by the same from-scratch command engine the <a href="https://github.com/velutinous/miniresp">miniresp</a> server uses, and the reply is decoded back — the exact bytes a real <code>redis-cli</code> sends and receives, shown live. Nothing leaves your browser.</p>
+
+  <div class="term">
+    <div class="termhead"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span class="termtitle">miniresp — in-browser</span></div>
+    <div id="log"></div>
+    <div class="inrow"><span class="p">&gt;</span><input id="in" spellcheck="false" autocomplete="off" placeholder="SET name ada    (then GET name)" autofocus></div>
+  </div>
+
+  <div class="wire">
+    <div><h3>Request bytes (what the client sends)</h3><pre id="req">—</pre></div>
+    <div><h3>Reply bytes (what the server sends back)</h3><pre id="rep">—</pre></div>
+  </div>
+  <p class="hint">Try: <code>SET name ada</code> · <code>GET name</code> · <code>RPUSH nums 1 2 3</code> · <code>LRANGE nums 0 -1</code> · <code>HSET u a 1 b 2</code> · <code>HGETALL u</code> · <code>INCR hits</code> · <code>EXPIRE name 60</code> · <code>TTL name</code> · <code>KEYS *</code></p>
+
+  <footer>Powered by <a href="https://github.com/velutinous/miniresp">miniresp</a>. The RESP codec and the command engine here are the exact <code>lib/</code> modules the Node tests verify — and that a real <code>redis-cli</code> talks to.</footer>
+</div>
+
+<script type="module">
+  import { encodeCommand, encode, decode, decodeText } from "../lib/resp.js";
+  import { parseRequest } from "../lib/request.js";
+  import { Store } from "../lib/store.js";
+
+  const store = new Store();
+  const $ = (id) => document.getElementById(id);
+  const log = $("log"), input = $("in");
+
+  // Connection-level HELLO handling, mirroring the server, so RESP3 can be shown.
+  const conn = { resp3: false };
+  function serverHandle(args) {
+    const cmd = args[0].toUpperCase();
+    if (cmd === "HELLO") { if (args[1] === "3") conn.resp3 = true; else if (args[1] === "2") conn.resp3 = false;
+      return { $resp: "map", value: [["server","miniresp"],["version","1.0.0"],["proto",conn.resp3?3:2],["role","master"]] }; }
+    if (cmd === "QUIT" || cmd === "RESET") { conn.resp3 = false; return { $resp:"simple", value:"OK" }; }
+    return store.dispatch(args);
+  }
+
+  const esc = (s) => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const showBytes = (bytes) => esc(decodeText(bytes)).replace(/\r\n/g, '<span class="crlf">\\r\\n</span>\n');
+
+  // Render a decoded reply value as a readable, coloured line.
+  function renderReply(v, depth = 0) {
+    if (v === null) return '<span class="nil">(nil)</span>';
+    if (typeof v === "number") return `<span class="int">(integer) ${v}</span>`;
+    if (typeof v === "boolean") return `<span class="int">(${v})</span>`;
+    if (typeof v === "string") return `<span class="str">"${esc(v)}"</span>`;
+    if (v && v.$resp === "simple") return `<span class="ok">${esc(v.value)}</span>`;
+    if (v && v.$resp === "error") return `<span class="err">(error) ${esc(v.value)}</span>`;
+    if (v && v.$resp === "null") return '<span class="nil">(nil)</span>';
+    if (v && v.$resp === "bulk") return v.value == null ? '<span class="nil">(nil)</span>' : `<span class="str">"${esc(v.value)}"</span>`;
+    if (v && v.$resp === "map") return v.value.length
+      ? v.value.map(([k,val],i)=>`<span class="arr">${i+1}#</span> ${renderReply(k)} =&gt; ${renderReply(val)}`).join("\n")
+      : '<span class="nil">(empty map)</span>';
+    if (v && v.$resp === "set") v = v.value;
+    if (Array.isArray(v)) return v.length
+      ? v.map((x,i)=>`<span class="arr">${i+1})</span> ${renderReply(x, depth+1)}`).join("\n")
+      : '<span class="nil">(empty array)</span>';
+    return esc(String(v));
+  }
+
+  function append(html, cls) { const d = document.createElement("div"); if (cls) d.className = cls; d.innerHTML = html; log.appendChild(d); log.scrollTop = log.scrollHeight; }
+
+  function submit() {
+    const line = input.value.trim();
+    if (!line) return;
+    input.value = "";
+    append(`<span class="cmd"><span class="p">&gt;</span> ${esc(line)}</span>`);
+
+    // Parse exactly as the server does (inline form), then show the client's multi-bulk bytes.
+    let parsed;
+    try { parsed = parseRequest(new TextEncoder().encode(line + "\r\n")); }
+    catch (e) { append(`<span class="err">(error) ${esc(e.message)}</span>`); return; }
+    if (!parsed || !parsed.args.length) return;
+
+    const reqBytes = encodeCommand(parsed.args);
+    $("req").innerHTML = showBytes(reqBytes);
+
+    const reply = serverHandle(parsed.args);
+    const repBytes = encode(reply, { resp3: conn.resp3 });
+    $("rep").innerHTML = showBytes(repBytes);
+
+    // Decode the reply bytes back (proving the round trip) and print it.
+    const decoded = decode(repBytes).value;
+    append(renderReply(decoded));
+  }
+
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  // Seed with a couple of commands so the page isn't empty.
+  for (const c of ["SET name ada", "GET name"]) { input.value = c; submit(); }
+  input.focus();
+</script>
+</body>
+</html>
